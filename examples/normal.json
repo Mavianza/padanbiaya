@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "objective": "min",
+  "rows": [
+    "Tim A",
+    "Tim B",
+    "Tim C",
+    "Tim D"
+  ],
+  "columns": [
+    "Dokumentasi",
+    "Desain",
+    "Pengujian",
+    "Presentasi",
+    "Cadangan"
+  ],
+  "costs": [
+    [
+      9,
+      2,
+      7,
+      null,
+      10
+    ],
+    [
+      6,
+      4,
+      3,
+      7,
+      9
+    ],
+    [
+      5,
+      8,
+      1,
+      8,
+      6
+    ],
+    [
+      7,
+      6,
+      9,
+      4,
+      12
+    ]
+  ]
+}

@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PadanBiaya · Laboratorium Penugasan</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="vendor/vue.global.prod.js"></script>
+  <script defer src="src/solver.js"></script>
+  <script defer src="src/project.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <noscript><p>PadanBiaya memerlukan JavaScript aktif di browser.</p></noscript>
+  <div id="app" v-cloak>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>PadanBiaya</div>
+        <span class="top-note">Assignment problem · offline</span>
+      </div>
+    </header>
+    <main class="shell">
+      <header class="intro">
+        <div>
+          <p class="eyebrow">LABORATORIUM RISET OPERASIONAL</p>
+          <h1>Temukan penugasan optimum.</h1>
+          <p class="subtitle">Satu tugas untuk setiap personel, tanpa pasangan terlarang. Periksa juga buktinya.</p>
+        </div>
+        <div class="example-actions">
+          <button type="button" id="example" :disabled="busy" @click="loadDemo(false)">Muat contoh</button>
+          <button type="button" id="bad-example" class="text-button" :disabled="busy" @click="loadDemo(true)">Contoh buntu</button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <section class="panel editor" aria-labelledby="editor-title">
+          <div class="panel-header">
+            <div><p class="section-id">01 · MASUKAN</p><h2 id="editor-title">Matriks penugasan</h2></div>
+            <div class="actions">
+              <input ref="fileInput" id="model-file" type="file" accept=".json,application/json" hidden @change="importModel">
+              <button id="import" type="button" :disabled="busy" @click="fileInput.click()">Buka JSON</button>
+              <button id="export-model" type="button" :disabled="busy || !validation.model" @click="exportModel">Unduh model</button>
+            </div>
+          </div>
+
+          <div class="editor-content">
+            <div class="settings">
+              <div class="field objective-field">
+                <label for="objective">Tujuan</label>
+                <select id="objective" v-model="draft.objective" @change="changed" :disabled="busy">
+                  <option value="min">Minimalkan biaya</option>
+                  <option value="max">Maksimalkan skor</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="row-count">Personel</label>
+                <select id="row-count" :value="draft.rows.length" :disabled="busy" @change="resize($event.target.value, draft.columns.length)">
+                  <option v-for="n in sizes" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="column-count">Tugas</label>
+                <select id="column-count" :value="draft.columns.length" :disabled="busy" @change="resize(draft.rows.length, $event.target.value)">
+                  <option v-for="n in sizes" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+            </div>
+            <p class="help">Masukkan integer 0–1.000.000. <strong>X atau kosong</strong> berarti pasangan dilarang. Nama dapat diedit; gulir matriks untuk semua kolom.</p>
+
+            <div class="matrix-wrap" tabindex="0" role="region" aria-label="Matriks nilai yang dapat digulir">
+              <table id="matrix" class="matrix" :style="{ minWidth: matrixWidth }">
+                <colgroup><col class="name-col"><col v-for="(_, j) in draft.columns" :key="j" class="value-col"></colgroup>
+                <thead>
+                  <tr>
+                    <th class="corner">Personel ↓<br><span>Tugas →</span></th>
+                    <th v-for="(label, j) in draft.columns" :key="j" scope="col" :class="{ 'witness-head': witnessColumn(j) }">
+                      <input class="name-input" :id="'column-' + (j + 1)" :aria-label="'Nama tugas ' + (j + 1)" :title="label" v-model="draft.columns[j]" maxlength="80" :disabled="busy" @input="changed">
+                      <span v-if="witnessColumn(j)" class="witness-tag">Tetangga</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(person, i) in draft.rows" :key="i">
+                    <th scope="row" :class="{ 'witness-head': witnessRow(i) }">
+                      <input class="name-input row-name" :id="'row-' + (i + 1)" :aria-label="'Nama personel ' + (i + 1)" :title="person" v-model="draft.rows[i]" maxlength="80" :disabled="busy" @input="changed">
+                      <span v-if="witnessRow(i)" class="witness-tag">Saksi S</span>
+                    </th>
+                    <td v-for="(value, j) in draft.costs[i]" :key="j"
+                      :class="{ forbidden: isBlocked(value), picked: selected(i,j), invalid: invalidCell(value) }">
+                      <div class="value-box">
+                        <input :id="'cell-' + (i + 1) + '-' + (j + 1)" class="value-input"
+                          :aria-label="'Nilai baris ' + (i + 1) + ' kolom ' + (j + 1) + (selected(i,j) ? ' dipilih' : '')"
+                          :aria-invalid="invalidCell(value) ? 'true' : 'false'"
+                          v-model="draft.costs[i][j]" :disabled="busy" @input="changed" placeholder="X" inputmode="numeric" maxlength="14" spellcheck="false">
+                        <span v-if="selected(i,j)" class="picked-mark" aria-hidden="true">✓</span>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="matrix-legend">
+              <span><i class="swatch allow"></i> Diizinkan</span>
+              <span><i class="swatch ban"></i> Dilarang</span>
+              <span><i class="swatch match"></i> Dipilih</span>
+              <span class="legend-count">{{ blockedCount }} pasangan terlarang</span>
+            </div>
+            <p class="help resize-help">Pengurangan ukuran menghapus baris/kolom terakhir dari draf; model tersimpan belum berubah sampai disimpan atau dihitung.</p>
+
+            <div class="run-bar">
+              <button id="solve" class="primary" type="button" :disabled="busy" @click="run">Hitung optimum</button>
+              <button id="save" type="button" :disabled="busy" @click="saveModel">Simpan model</button>
+              <span id="validation" :class="validation.error ? 'invalid-text' : 'valid-text'">{{ validation.error ? 'Periksa input' : 'Format valid' }}</span>
+            </div>
+            <p v-if="validation.error" id="input-error" class="input-error">{{ validation.error }}</p>
+            <p id="editor-status" class="status" :data-kind="status.kind" role="status">{{ status.text }}</p>
+          </div>
+        </section>
+
+        <section class="panel results" aria-labelledby="result-title">
+          <div class="panel-header">
+            <div><p class="section-id">02 · HASIL</p><h2 id="result-title">Hasil & bukti</h2></div>
+            <div class="actions">
+              <button id="download-csv" type="button" :disabled="busy || !isOptimal" @click="exportCSV">CSV hasil</button>
+              <button id="download-proof" type="button" :disabled="busy || !proof || !proof.valid" @click="exportReport">Bukti JSON</button>
+            </div>
+          </div>
+
+          <div v-if="!outcome" id="empty-result" class="empty-result">
+            <div class="empty-diagram" aria-hidden="true">
+              <div class="mini-column"><b>A</b><b>B</b><b>C</b></div>
+              <svg viewBox="0 0 84 100" focusable="false"><path d="M0 15 C34 15 50 50 84 50 M0 50 C30 50 54 15 84 15 M0 85 H84" fill="none" stroke="#50816c" stroke-width="2.4" stroke-linecap="round"/></svg>
+              <div class="mini-column"><b>1</b><b>2</b><b>3</b></div>
+            </div>
+            <h3>Belum ada penugasan</h3>
+            <p>Edit matriks atau gunakan contoh. Klik <strong>Hitung optimum</strong> untuk mencari solusi dan memeriksa buktinya.</p>
+          </div>
+
+          <template v-else-if="isOptimal">
+            <div class="solution-heading" id="solution-heading">
+              <div>
+                <p class="verified-label"><span aria-hidden="true">✓</span> Optimum terverifikasi</p>
+                <p class="metric-label">{{ solvedModel.objective === 'min' ? 'Total biaya minimum' : 'Total skor maksimum' }}</p>
+                <strong id="result-total" class="large-total">{{ format(outcome.total) }}</strong>
+              </div>
+              <div class="solution-side">
+                <p>{{ pairs.length }}/{{ solvedModel.rows.length }} personel terpasang</p>
+                <p>{{ unused.length }} tugas tersisa</p>
+                <p class="small-ok">Gap optimalitas <strong id="gap">{{ proof.gap }}</strong></p>
+              </div>
+            </div>
+            <section class="result-block">
+              <h3>Pasangan terpilih</h3>
+              <div class="table-wrap" tabindex="0" aria-label="Tabel penugasan">
+                <table class="data-table">
+                  <thead><tr><th>Personel</th><th>Tugas</th><th class="number">Nilai</th></tr></thead>
+                  <tbody id="pair-rows">
+                    <tr v-for="pair in pairs" :key="pair.row"><td>{{ pair.person }}</td><td>{{ pair.job }}</td><td class="number">{{ format(pair.value) }}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="help" v-if="unused.length">Tugas belum terpakai: <strong>{{ unused.join(', ') }}</strong>.</p>
+            </section>
+            <section class="result-block certificate" aria-labelledby="proof-title">
+              <h3 id="proof-title">Sertifikat optimalitas</h3>
+              <p class="help">Pemeriksaan independen terhadap solusi dan potensial dual.</p>
+              <div class="equality">
+                <div><small>Nilai penugasan</small><strong>{{ format(outcome.total) }}</strong></div>
+                <span aria-hidden="true">=</span>
+                <div><small>{{ solvedModel.objective === 'min' ? 'Batas bawah dual' : 'Batas atas dual' }}</small><strong id="dual-bound">{{ format(outcome.bound) }}</strong></div>
+              </div>
+              <p class="proof-note"><strong>{{ proof.constraints }} kendala</strong> pasangan sah diperiksa; semua pasangan terpilih mempunyai slack nol. Potensial tugas yang tidak dipakai juga nol.</p>
+              <p v-if="solvedModel.objective === 'max'" class="help">Transformasi: C′ = {{ format(outcome.offset) }} − skor. Minimum C′ = {{ format(outcome.transformedTotal) }}, sehingga maksimum skor = {{ format(outcome.total) }}.</p>
+              <details class="details">
+                <summary>Potensial u, v dan matriks slack</summary>
+                <div class="potential-grid">
+                  <div><h4>Potensial personel (u)</h4><dl v-for="(name, i) in solvedModel.rows" :key="i"><dt>{{ name }}</dt><dd>{{ format(outcome.u[i]) }}</dd></dl></div>
+                  <div><h4>Potensial tugas (v)</h4><dl v-for="(name, j) in solvedModel.columns" :key="j"><dt>{{ name }}</dt><dd>{{ format(outcome.v[j]) }}</dd></dl></div>
+                </div>
+                <p class="help">Slack = C′ − u − v ≥ 0; C′ sama dengan biaya asli pada mode minimum. X tidak memiliki kendala.</p>
+                <div class="table-wrap" tabindex="0" aria-label="Matriks slack">
+                  <table class="data-table slack-table">
+                    <thead><tr><th>Personel</th><th v-for="(name, j) in solvedModel.columns" :key="j">{{ name }}</th></tr></thead>
+                    <tbody><tr v-for="(row, i) in reduced" :key="i"><th>{{ solvedModel.rows[i] }}</th><td v-for="(v, j) in row" :key="j" :class="{ 'slack-picked': selected(i,j) }">{{ v === null ? 'X' : format(v) }}{{ selected(i,j) ? ' ✓' : '' }}</td></tr></tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+          </template>
+
+          <template v-else-if="isInfeasible">
+            <div class="failure-heading" id="failure-heading">
+              <strong id="infeasible-title">Penugasan tidak layak</strong>
+              <p>Semua personel wajib mendapatkan tugas yang berbeda, tetapi pilihan yang tersedia tidak cukup.</p>
+            </div>
+            <section class="result-block witness">
+              <h3>Saksi Hall terverifikasi</h3>
+              <div class="witness-equation">
+                <div><strong id="witness-rows">{{ proof.workers }}</strong><small>personel dalam S</small></div>
+                <span aria-hidden="true">&gt;</span>
+                <div><strong id="witness-columns">{{ proof.neighbors }}</strong><small>tugas dalam N(S)</small></div>
+              </div>
+              <div class="witness-list">
+                <div><strong>Kelompok S</strong><ul><li v-for="name in witnessPeople" :key="name">{{ name }}</li></ul></div>
+                <div><strong>Seluruh tugas yang diizinkan bagi S</strong><ul v-if="witnessJobs.length"><li v-for="name in witnessJobs" :key="name">{{ name }}</li></ul><p v-else>Tidak ada.</p></div>
+              </div>
+              <p id="deficit" class="action-note"><strong>Kekurangan {{ proof.deficit }} tugas.</strong> Tinjau pasangan X pada baris saksi, tambah tugas, atau ubah syarat model. Biaya besar tidak digunakan untuk menggantikan pasangan terlarang.</p>
+            </section>
+          </template>
+
+          <details v-if="outcome && outcome.steps.length" class="result-block trace">
+            <summary>Jejak augmentasi ({{ outcome.steps.length }} langkah selesai)</summary>
+            <p class="help">Setiap langkah memasangkan satu personel tambahan dan dapat mengubah pasangan sebelumnya.</p>
+            <div class="trace-list" id="trace-steps">
+              <div v-for="step in outcome.steps" :key="step.number">
+                <strong>{{ step.number }} · {{ step.matched }} personel</strong>
+                <p>{{ stepLabel(step) }}</p>
+                <small>Total nilai sementara: {{ format(step.partialTotal) }}</small>
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+      <footer>Model tersimpan lokal di browser. Ekspor JSON untuk cadangan portabel · Vue 3.5.24, tanpa koneksi internet saat digunakan.</footer>
+    </main>
+  </div>
+</body>
+</html>
